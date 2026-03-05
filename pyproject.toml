@@ -1,0 +1,14 @@
+[project]
+name = "nonuniform-impact"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "lets-plot>=4.6.2",
+    "marimo>=0.14.9",
+    "numpy>=2.3.1",
+    "polars>=1.31.0",
+    "scipy==1.16.0",
+    "snakemake>=9.6.2",
+]
