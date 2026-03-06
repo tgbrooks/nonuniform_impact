@@ -2,7 +2,9 @@ import argparse
 import gzip
 import numpy as np
 
-parser = argparse.ArgumentParser("downsample fastqs")
+parser = argparse.ArgumentParser(
+    "downsample fastqs - gives approximately the requested number of reads"
+)
 parser.add_argument("input_R1", help="file to read in as .fastq")
 parser.add_argument("input_R2", help="file to read in as .fastq")
 parser.add_argument("output_R1", help="file to write out as .fastq.gz")
@@ -17,6 +19,7 @@ rng = np.random.default_rng([ord(x) for x in args.input_R1 + args.input_R2])
 
 desired_read_counts = args.desired_read_count
 raw_read_counts = args.starting_read_count
+retention_prob = desired_read_counts / raw_read_counts
 assert desired_read_counts <= raw_read_counts
 reads_retained_so_far = 0
 reads_processed = 0
@@ -41,17 +44,7 @@ with (
         assert this_read1[0].startswith("@")
         assert this_read2[0].startswith("@")
 
-        if (
-            reads_processed == raw_read_counts
-            or reads_retained_so_far == desired_read_counts
-        ):
-            # All done, no more reads needed
-            continue
-
         # coin-flip to see if we retain it
-        retention_prob = (desired_read_counts - reads_retained_so_far) / (
-            raw_read_counts - reads_processed
-        )
         retain = rng.random() < retention_prob
         if retain:
             # output read

@@ -82,15 +82,42 @@ def _(data, lp):
 
 @app.cell
 def _(data, pl):
+    gene_expr = data.group_by(["GeneID", "sample_id"]).agg(true_TPM = pl.col("true_TPM").sum(), est_TPM = pl.col("est_TPM").sum())
+    gene_expr
+    #low_expr_genes
+    return (gene_expr,)
+
+
+@app.cell
+def _(data, pl):
+    num_isoforms = data.group_by(["GeneID"]).agg(num_isos = pl.col("TranscriptID").n_unique())
+    single_isoform_genes = num_isoforms.filter(num_isos = 1)['GeneID'].to_list()
+    print(f"Identified {len(single_isoform_genes)} single isoform genes")
+    return (single_isoform_genes,)
+
+
+@app.cell
+def _(gene_expr, pl):
+    low_expr_genes = gene_expr.group_by("GeneID").agg(true_TPM = pl.col("true_TPM").mean()).filter(pl.col("true_TPM")< 1.0)['GeneID'].to_list()
+    print(f"Filtering out {len(low_expr_genes)} low-expressed genes")
+    return (low_expr_genes,)
+
+
+@app.cell
+def _(data, low_expr_genes, pl, single_isoform_genes):
     # Compute performance metrics
     uniformity = pl.Enum(["uniform", "nonuniform"])
-    perf = data.group_by(["bias_mode", "sample_id"]) \
+    perf = (data \
+     .filter(~pl.col("GeneID").is_in(low_expr_genes))
+     .filter(~pl.col("GeneID").is_in(single_isoform_genes))
+     .group_by(["bias_mode", "sample_id"]) \
      .agg(
          MARD = ((pl.col("true_TPM") - pl.col("est_TPM")) / (pl.col("true_TPM") + pl.col("est_TPM"))).abs().median(),
-         corr = pl.corr(pl.col("est_TPM"), pl.col("true_TPM"), method="spearman")
+         corr = pl.corr(pl.col("est_TPM"), pl.col("true_TPM"), method="spearman"),
      ).with_columns(
          type = pl.col("bias_mode").replace({"all_bias": "nonuniform", "pos_3prime_bias_high": "uniform"}).cast(uniformity)
      )
+           )
     perf
     return (perf,)
 
@@ -126,6 +153,20 @@ def _(perf, scipy):
         b,
     ).pvalue
     print(f"T-test for difference between uniform and non-uniform: {test_pvalue:0.5e}")
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # Check total read counts
+    """)
+    return
+
+
+@app.cell
+def _(data, lp, pl):
+    (lp.ggplot(data.group_by("bias_mode", "sample_id").agg(NumReads = pl.col("est_NumReads").sum()), lp.aes(x="bias_mode", y="NumReads", group="sample_id")) +lp.geom_point() + lp.geom_line())
     return
 
 

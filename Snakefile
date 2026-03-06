@@ -16,10 +16,10 @@ rule all:
         "data/beers.true_TPM.parquet",
         expand("processed/{bias_mode}/samples/{sample_id}/quant.sf", bias_mode = bias_modes, sample_id = sample_ids),
         expand("processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam", bias_mode = bias_modes, sample_id = sample_ids),
-        expand("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.txt.gz", bias_mode = ['unbiased'], sample_id = sample_ids),
-        expand("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.beers_output.txt.gz", bias_mode = ['unbiased'], sample_id = sample_ids),
-        expand("processed/{bias_mode}/samples/{sample_id}/global_valley_score.beers_output.txt", bias_mode=["unbiased"], sample_id = sample_ids),
-        expand("processed/{bias_mode}/samples/{sample_id}/global_valley_score.txt", bias_mode=["unbiased"], sample_id = sample_ids),
+        expand("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.txt.gz", bias_mode = bias_modes, sample_id = sample_ids),
+        expand("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.beers_output.txt.gz", bias_mode = bias_modes, sample_id = sample_ids),
+        expand("processed/{bias_mode}/samples/{sample_id}/global_valley_score.beers_output.txt", bias_mode=bias_modes, sample_id = sample_ids),
+        expand("processed/{bias_mode}/samples/{sample_id}/global_valley_score.txt", bias_mode=bias_modes, sample_id = sample_ids),
 
 rule download_true_tpm:
     output:
@@ -37,7 +37,25 @@ rule download_beers_bam:
     output:
         "data/bam/{bias_mode}/BEERS_output.{bias_mode}.sample{i}.bam"
     shell:
-        "wget https://s3.amazonaws.com/itmat.data/BEERS2/datasets/MouseLiver/dataset/BEERS_output.unbiased.sample{wildcards.i}.bam -O {output}"
+        "wget https://s3.amazonaws.com/itmat.data/BEERS2/datasets/MouseLiver/dataset/BEERS_output.{wildcards.bias_mode}.sample{wildcards.i}.bam -O {output}"
+
+rule run_star:
+    input:
+        index = STAR_INDEX,
+        gtf_file = GTF_FILE,
+        data_dir = "data/data/{bias_mode}",
+    output:
+        bam = "processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam",
+        quants = "processed/{bias_mode}/samples/{sample_id}/bam/ReadsPerGene.out.tab",
+    params:
+        outdir = "processed/{bias_mode}/samples/{sample_id}/bam/",
+        R1_in = "data/data/{bias_mode}/beers/results/{sample_id}_L1_R1.fastq",
+        R2_in = "data/data/{bias_mode}/beers/results/{sample_id}_L1_R2.fastq",
+    threads: 6
+    resources:
+        mem_mb = 36_000,
+    shell:
+        "STAR --runThreadN {threads} --genomeDir {input.index} --readFilesIn {params.R1_in} {params.R2_in} --outFileNamePrefix {params.outdir} --outSAMtype BAM SortedByCoordinate --quantMode GeneCounts"
 
 rule extract_raw:
     input:
@@ -47,25 +65,19 @@ rule extract_raw:
     shell:
         "tar -xvf {input} -C data/"
 
-rule count_raw_reads:
+rule count_aligned_reads:
     input:
-        "data/data/{bias_mode}/"
+        "processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam",
     output:
-        "processed/{bias_mode}/samples/{sample_id}/raw_read_counts.txt"
-    run:
-        with open(f"data/data/{wildcards.bias_mode}/beers/results/{wildcards.sample_id}_L1_R1.fastq") as f:
-            linecount = 0
-            for line in f:
-                linecount += 1
-        read_count = linecount // 4
-        with open(output[0], "w") as f:
-            f.write(str(read_count))
+        "processed/{bias_mode}/samples/{sample_id}/aligned_read_counts.txt"
+    shell:
+        "samtools view -c -f 3 {input} > {output}"
 
 rule downsample_reads:
     input:
         data_dir = "data/data/{bias_mode}",
-        raw_read_counts = "processed/{bias_mode}/samples/{sample_id}/raw_read_counts.txt",
-        desired_read_counts = "processed/all_bias/samples/{sample_id}/raw_read_counts.txt", # we downsample to the same as in all_bias
+        aligned_read_counts = "processed/{bias_mode}/samples/{sample_id}/aligned_read_counts.txt",
+        desired_read_counts = "processed/all_bias/samples/{sample_id}/aligned_read_counts.txt", # we downsample to the same as in all_bias
     output:
         R1 = "processed/{bias_mode}/samples/{sample_id}/downsampled.R1.fastq.gz",
         R2 = "processed/{bias_mode}/samples/{sample_id}/downsampled.R2.fastq.gz",
@@ -73,7 +85,7 @@ rule downsample_reads:
         R1_in = "data/data/{bias_mode}/beers/results/{sample_id}_L1_R1.fastq",
         R2_in = "data/data/{bias_mode}/beers/results/{sample_id}_L1_R2.fastq",
     shell:
-        "python scripts/downsample_fastqs.py {params.R1_in} {params.R2_in} {output.R1} {output.R2} --desired_read_count `cat {input.desired_read_counts}` --starting_read_count `cat {input.raw_read_counts}`"
+        "python scripts/downsample_fastqs.py {params.R1_in} {params.R2_in} {output.R1} {output.R2} --desired_read_count `cat {input.desired_read_counts}` --starting_read_count `cat {input.aligned_read_counts}`"
 
 rule run_salmon:
     input:
@@ -94,22 +106,6 @@ rule run_salmon:
         args += ' --posBias'
         args += ' --seqBias'
         shell(f"salmon quant -i {input.index} -g {input.gtf_file} {args} -1 {input.R1} -2 {input.R2} -o {params.out_folder} --numBootstraps 30")
-
-rule run_star:
-    input:
-        index = STAR_INDEX,
-        gtf_file = GTF_FILE,
-        R1 = "processed/{bias_mode}/samples/{sample_id}/downsampled.R1.fastq.gz",
-        R2 = "processed/{bias_mode}/samples/{sample_id}/downsampled.R2.fastq.gz",
-    output:
-        bam = "processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam",
-    params:
-        outdir = "processed/{bias_mode}/samples/{sample_id}/bam/",
-    threads: 6
-    resources:
-        mem_mb = 36_000,
-    shell:
-        "STAR --runThreadN {threads} --genomeDir {input.index} --readFilesCommand zcat --readFilesIn {input.R1} {input.R2} --outFileNamePrefix {params.outdir} --outSAMtype BAM SortedByCoordinate --quantMode GeneCounts"
 
 rule index_BAMS:
     input:
@@ -138,7 +134,7 @@ rule transcript_coverage:
         bai = "processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam.bai",
         transcripts = "data/high_expressed_single_isoform_genes.txt",
     output:
-        cov = protected("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.txt.gz")
+        cov = "processed/{bias_mode}/samples/{sample_id}/transcript_coverage.txt.gz"
     resources:
         mem_mb = 12_000,
     params:
@@ -179,7 +175,7 @@ rule transcript_coverage_beers_output:
         bai = "processed/{bias_mode}/samples/{sample_id}/beers_output.repaired.Aligned.sortedByCoord.out.bam.bai",
         transcripts = "data/high_expressed_single_isoform_genes.txt",
     output:
-        cov = protected("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.beers_output.txt.gz")
+        cov = "processed/{bias_mode}/samples/{sample_id}/transcript_coverage.beers_output.txt.gz"
     resources:
         mem_mb = 12_000,
     params:
