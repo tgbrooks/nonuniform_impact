@@ -14,6 +14,7 @@ rule all:
         "data/all_bias.tar.gz",
         "data/unbiased.tar.gz",
         "data/beers.true_TPM.parquet",
+        "data/beers.true_read_counts.parquet",
         expand("processed/{bias_mode}/samples/{sample_id}/quant.sf", bias_mode = bias_modes, sample_id = sample_ids),
         expand("processed/{bias_mode}/samples/{sample_id}/bam/Aligned.sortedByCoord.out.bam", bias_mode = bias_modes, sample_id = sample_ids),
         expand("processed/{bias_mode}/samples/{sample_id}/transcript_coverage.txt.gz", bias_mode = bias_modes, sample_id = sample_ids),
@@ -26,6 +27,12 @@ rule download_true_tpm:
         "data/beers.true_TPM.parquet"
     shell:
         "wget https://s3.amazonaws.com/itmat.data/BEERS2/datasets/MouseLiver/beers.true_TPM.parquet -O {output}"
+
+rule download_true_read_counts:
+    output:
+        "data/beers.true_read_counts.parquet"
+    shell:
+        "wget https://s3.amazonaws.com/itmat.data/BEERS2/datasets/MouseLiver/beers.true_read_counts.parquet -O {output}"
 
 rule download_raw:
     output:
@@ -102,9 +109,9 @@ rule run_salmon:
         mem_mb=25000,
     run:
         args = "-l A --softclip --softclipOverhangs -p 6"
-        args += ' --gcBias'
+        #args += ' --gcBias'
         args += ' --posBias'
-        args += ' --seqBias'
+        #args += ' --seqBias'
         shell(f"salmon quant -i {input.index} -g {input.gtf_file} {args} -1 {input.R1} -2 {input.R2} -o {params.out_folder} --numBootstraps 30")
 
 rule index_BAMS:

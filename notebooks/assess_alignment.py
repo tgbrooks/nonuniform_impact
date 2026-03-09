@@ -80,7 +80,7 @@ def _(bias_mode, pl):
         .with_columns(
             cov = (pl.col("start_cov").cum_sum() - pl.col("end_cov").cum_sum()).over(["gene", "sample", "type"]),
         ).with_columns(
-            cov_norm = pl.col("cov") / pl.col("cov").max().over(["gene", "sample", "type"])
+            cov_norm = pl.col("cov") / pl.col("cov").filter(type="true").max().over(["gene", "sample"])
         )
     cov
     return (cov,)
@@ -89,7 +89,7 @@ def _(bias_mode, pl):
 @app.cell
 def _(cov, mo):
     genes = sorted(cov['gene'].unique())
-    dropdown = mo.ui.dropdown(genes,value=genes[0],searchable=False )
+    dropdown = mo.ui.dropdown(genes,value=genes[0],searchable=True )
     dropdown
     # Interesting ones to view:
     # ENSMUST00000026985
